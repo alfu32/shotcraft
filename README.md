@@ -25,6 +25,13 @@ into the editor.
 
 Other keys: Ctrl+Z, Ctrl+Y, Ctrl+C, Ctrl+S, Ctrl+Shift+S, Ctrl+N, Ctrl+O, Ctrl+0, Ctrl+1.
 
+## Graphics
+
+On Linux, Shotcraft draws with OpenGL on the default graphics chip. On Windows and macOS it
+uses wgpu and prefers the low-power chip. If the window shows damaged text or dots, set
+`SHOTCRAFT_RENDERER` to `glow` or `wgpu` to try the other way of drawing. Shotcraft then
+prints which chip it uses. `WGPU_POWER_PREF=high` asks wgpu for the faster chip.
+
 ## Build
 
 ```sh

@@ -11,6 +11,7 @@ mod render;
 mod selection;
 mod theme;
 
+use eframe::egui_wgpu::wgpu::PowerPreference;
 use eframe::{Renderer, egui};
 use egui::ViewportCommand;
 use std::path::PathBuf;
@@ -396,6 +397,50 @@ fn from_desktop(
     }
 }
 
+/// Set to `glow` or `wgpu` to choose how the window is drawn, and to report the choice.
+const RENDERER_VARIABLE: &str = "SHOTCRAFT_RENDERER";
+
+/// The ways of drawing to try, best first. OpenGL is the dependable choice on Linux,
+/// where the alternative can land on an experimental driver.
+fn renderer_order(chosen: Option<&str>, linux: bool) -> [Renderer; 2] {
+    match chosen {
+        Some("glow") => [Renderer::Glow, Renderer::Wgpu],
+        Some("wgpu") => [Renderer::Wgpu, Renderer::Glow],
+        _ if linux => [Renderer::Glow, Renderer::Wgpu],
+        _ => [Renderer::Wgpu, Renderer::Glow],
+    }
+}
+
+/// A screenshot editor has no need for a laptop's second graphics chip, whose driver may
+/// also be the less dependable one. `WGPU_POWER_PREF` can still say otherwise.
+fn power_preference(from_environment: Option<PowerPreference>) -> PowerPreference {
+    from_environment.unwrap_or(PowerPreference::LowPower)
+}
+
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        setup.power_preference = power_preference(PowerPreference::from_env());
+    }
+    options
+}
+
+fn report_renderer(creation: &eframe::CreationContext<'_>) {
+    if let Some(state) = &creation.wgpu_render_state {
+        let info = state.adapter.get_info();
+        eprintln!(
+            "Drawing with wgpu on {} ({:?}, {})",
+            info.name, info.backend, info.driver
+        );
+    }
+    if let Some(gl) = &creation.gl {
+        use eframe::glow::HasContext as _;
+        // SAFETY: the context is current while the app is being created.
+        let name = unsafe { gl.get_parameter_string(eframe::glow::RENDERER) };
+        eprintln!("Drawing with OpenGL on {name}");
+    }
+}
+
 fn window_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(ICON_PNG).unwrap_or_default()
 }
@@ -422,6 +467,7 @@ fn run_with(
     let native = eframe::NativeOptions {
         viewport,
         renderer,
+        wgpu_options: wgpu_options(),
         ..Default::default()
     };
 
@@ -440,6 +486,9 @@ fn run_with(
         native,
         Box::new(move |creation| {
             theme::install(&creation.egui_ctx);
+            if std::env::var_os(RENDERER_VARIABLE).is_some() {
+                report_renderer(creation);
+            }
             let screen = handed_over
                 .lock()
                 .map_err(|_| "the start-up state was lost")?
@@ -496,11 +545,10 @@ fn main() {
 
     let mut screen = Some(build_screen(&options, view));
     let exit_code = Arc::new(AtomicU8::new(0));
-    let renderers = if cfg!(target_os = "linux") {
-        [Renderer::Glow, Renderer::Wgpu]
-    } else {
-        [Renderer::Wgpu, Renderer::Glow]
-    };
+    let renderers = renderer_order(
+        std::env::var(RENDERER_VARIABLE).ok().as_deref(),
+        cfg!(target_os = "linux"),
+    );
     let mut last_error = None;
     for renderer in renderers {
         match run_with(renderer, &options, &mut screen, &exit_code) {
@@ -562,6 +610,24 @@ mod tests {
         assert!(parse(&["--screenshot"]).is_err());
         assert!(parse(&["a.png", "b.png"]).is_err());
         assert!(start_view(&parse(&["--view", "x"]).unwrap()).is_err());
+    }
+
+    #[test]
+    fn linux_draws_with_opengl_unless_told_otherwise() {
+        assert_eq!(renderer_order(None, true)[0], Renderer::Glow);
+        assert_eq!(renderer_order(None, false)[0], Renderer::Wgpu);
+        assert_eq!(renderer_order(Some("wgpu"), true)[0], Renderer::Wgpu);
+        assert_eq!(renderer_order(Some("glow"), false)[0], Renderer::Glow);
+        assert_eq!(renderer_order(Some("nonsense"), true)[0], Renderer::Glow);
+    }
+
+    #[test]
+    fn the_low_power_chip_is_preferred_unless_told_otherwise() {
+        assert_eq!(power_preference(None), PowerPreference::LowPower);
+        assert_eq!(
+            power_preference(Some(PowerPreference::HighPerformance)),
+            PowerPreference::HighPerformance
+        );
     }
 
     fn shot() -> Result<Captured, CaptureError> {
