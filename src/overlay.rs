@@ -30,7 +30,6 @@ pub enum OverlayAction {
     /// Close this window, then take a new picture in a fresh start.
     Retake {
         delay: u32,
-        picker: bool,
     },
     Open(PathBuf),
 }
@@ -38,7 +37,6 @@ pub enum OverlayAction {
 pub struct Overlay {
     shot: Option<Captured>,
     message: Option<String>,
-    has_picker: bool,
     texture: Option<TextureHandle>,
     mode: Mode,
     selection: Rect,
@@ -51,7 +49,7 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(shot: Option<Captured>, message: Option<String>, has_picker: bool) -> Self {
+    pub fn new(shot: Option<Captured>, message: Option<String>) -> Self {
         let selection = shot
             .as_ref()
             .map(|shot| {
@@ -62,7 +60,6 @@ impl Overlay {
         Self {
             shot,
             message,
-            has_picker,
             texture: None,
             mode: Mode::Selection,
             selection,
@@ -308,12 +305,11 @@ impl Overlay {
 
         if self.mode == Mode::Window {
             if shot.windows.is_empty() {
-                let text = if self.has_picker {
-                    "This desktop keeps its window list private.\nPress the round button to choose a window with its own picker."
-                } else {
-                    "No windows were found on this desktop."
-                };
-                message_pill(ui, area, text);
+                message_pill(
+                    ui,
+                    area,
+                    "This desktop keeps its window list private.\nUse Selection to draw around a window.",
+                );
             } else if let Some(window) = self.window.and_then(|index| shot.windows.get(index))
                 && !window.title.is_empty()
             {
@@ -397,7 +393,7 @@ impl Overlay {
         }
 
         let shutter_rect = Rect::from_center_size(panel.center(), vec2(72.0, 72.0));
-        if shutter(ui, shutter_rect, enabled || self.has_picker).clicked() {
+        if shutter(ui, shutter_rect, enabled).clicked() {
             action = self.shutter();
         }
 
@@ -477,23 +473,9 @@ impl Overlay {
     fn shutter(&mut self) -> Option<OverlayAction> {
         let delay = DELAYS[self.delay];
         if delay > 0 {
-            return Some(OverlayAction::Retake {
-                delay,
-                picker: false,
-            });
+            return Some(OverlayAction::Retake { delay });
         }
-        let Some(shot) = &self.shot else {
-            return self.has_picker.then_some(OverlayAction::Retake {
-                delay: 0,
-                picker: true,
-            });
-        };
-        if self.mode == Mode::Window && shot.windows.is_empty() {
-            return self.has_picker.then_some(OverlayAction::Retake {
-                delay: 0,
-                picker: true,
-            });
-        }
+        let shot = self.shot.as_ref()?;
         let target = self.target()?;
         let scale = self.pointer_scale();
         Some(OverlayAction::Captured(crop_with_pointer(
@@ -655,7 +637,7 @@ mod tests {
     }
 
     fn overlay() -> Overlay {
-        Overlay::new(Some(crate::demo::desktop(400, 300)), None, false)
+        Overlay::new(Some(crate::demo::desktop(400, 300)), None)
     }
 
     #[test]
@@ -726,31 +708,22 @@ mod tests {
         o.delay = 1;
         assert!(matches!(
             o.shutter(),
-            Some(OverlayAction::Retake {
-                delay: 3,
-                picker: false
-            })
+            Some(OverlayAction::Retake { delay: 3 })
         ));
     }
 
     #[test]
-    fn a_desktop_without_a_window_list_falls_back_to_its_own_picker() {
+    fn a_desktop_without_a_window_list_never_leaves_the_capture_screen() {
         let mut shot = crate::demo::desktop(200, 100);
         shot.windows.clear();
-        let mut o = Overlay::new(Some(shot), None, true);
+        let mut o = Overlay::new(Some(shot), None);
         o.mode = Mode::Window;
-        assert!(matches!(
-            o.shutter(),
-            Some(OverlayAction::Retake {
-                delay: 0,
-                picker: true
-            })
-        ));
+        assert!(o.shutter().is_none());
     }
 
     #[test]
-    fn without_a_picture_or_a_picker_the_shutter_does_nothing() {
-        let mut o = Overlay::new(None, Some("failed".into()), false);
+    fn without_a_picture_the_shutter_does_nothing() {
+        let mut o = Overlay::new(None, Some("failed".into()));
         assert!(o.shutter().is_none());
     }
 }

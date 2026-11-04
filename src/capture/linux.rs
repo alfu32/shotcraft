@@ -27,30 +27,22 @@ fn wayland_session() -> bool {
 pub fn grab_desktop() -> Result<Captured, CaptureError> {
     if wayland_session() {
         // The X11 compatibility layer on Wayland only shows a black root window.
-        return portal_screenshot(false, Duration::from_secs(120));
+        return portal_screenshot(Duration::from_secs(120));
     }
     match grab_x11() {
         Ok(captured) => Ok(captured),
-        Err(x11) => portal_screenshot(false, Duration::from_secs(120))
+        Err(x11) => portal_screenshot(Duration::from_secs(120))
             .map_err(|portal| failed(format!("{x11}; the desktop portal also failed: {portal}"))),
     }
 }
 
-pub fn grab_with_system_picker() -> Result<Captured, CaptureError> {
-    portal_screenshot(true, Duration::from_secs(600))
-}
-
-pub fn has_system_picker() -> bool {
-    wayland_session()
-}
-
 // ---- Desktop portal ----
 
-fn portal_screenshot(interactive: bool, timeout: Duration) -> Result<Captured, CaptureError> {
+fn portal_screenshot(timeout: Duration) -> Result<Captured, CaptureError> {
     let (sender, receiver) = mpsc::channel();
     // Runs on its own thread because waiting for the answer has no timeout of its own.
     std::thread::spawn(move || {
-        let _ = sender.send(portal_request(interactive));
+        let _ = sender.send(portal_request());
     });
     let uri = receiver
         .recv_timeout(timeout)
@@ -84,7 +76,7 @@ fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Asks the portal for a screenshot and returns the address of the file it wrote.
-fn portal_request(interactive: bool) -> Result<String, CaptureError> {
+fn portal_request() -> Result<String, CaptureError> {
     let connection = zbus::blocking::Connection::session()
         .map_err(|error| failed(format!("Could not reach the desktop session: {error}")))?;
     let token = format!("shotcraft{}", std::process::id());
@@ -115,7 +107,8 @@ fn portal_request(interactive: bool) -> Result<String, CaptureError> {
     let mut options: HashMap<&str, Value> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
     options.insert("modal", Value::from(false));
-    options.insert("interactive", Value::from(interactive));
+    // Never the desktop's own screenshot screen: the capture screen is this app's.
+    options.insert("interactive", Value::from(false));
     portal
         .call_method("Screenshot", &("", options))
         .map_err(|error| {
@@ -439,7 +432,7 @@ mod tests {
         let uri = format!("file://{}", file.display()).replace(' ', "%20");
 
         let service = portal_stand_in::start(uri);
-        let captured = portal_screenshot(false, Duration::from_secs(10)).unwrap();
+        let captured = portal_screenshot(Duration::from_secs(10)).unwrap();
         assert_eq!(captured.image.dimensions(), (32, 24));
         assert_eq!(captured.image.get_pixel(0, 0).0, [1, 2, 3, 255]);
         assert_eq!(captured.monitors.len(), 1);
@@ -447,14 +440,14 @@ mod tests {
 
         service.answer_code(1);
         assert_eq!(
-            portal_screenshot(true, Duration::from_secs(10)).err(),
+            portal_screenshot(Duration::from_secs(10)).err(),
             Some(CaptureError::Cancelled)
         );
 
         // What GNOME answers when the asking app doesn't have focus.
         service.answer_code(2);
         assert_eq!(
-            portal_screenshot(false, Duration::from_secs(10)).err(),
+            portal_screenshot(Duration::from_secs(10)).err(),
             Some(CaptureError::Refused)
         );
         std::fs::remove_file(&file).unwrap();

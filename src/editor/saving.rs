@@ -138,7 +138,6 @@ impl Editor {
     pub(super) fn run(&mut self, pending: Pending) -> Option<EditorAction> {
         match pending {
             Pending::Quit => Some(EditorAction::Quit),
-            Pending::NewScreenshot => Some(EditorAction::NewScreenshot),
             Pending::Open(path) => {
                 match Self::open(&path) {
                     Ok(editor) => *self = editor,

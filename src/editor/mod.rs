@@ -91,7 +91,6 @@ pub enum EditorAction {
 /// What to do once the person has decided about unsaved work.
 enum Pending {
     Quit,
-    NewScreenshot,
     Open(PathBuf),
 }
 
@@ -231,6 +230,10 @@ impl Editor {
             editor.notes = notes;
         }
         Ok(editor)
+    }
+
+    pub fn show_status(&mut self, status: String) {
+        self.status = status;
     }
 
     /// Lets the window close without asking about unsaved work.

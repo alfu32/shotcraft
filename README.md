@@ -19,9 +19,21 @@ snipping tool:
 
 The Notes panel holds longer notes. They are saved in a text file beside the picture.
 
-On GNOME with Wayland the desktop usually refuses to hand over a picture silently, so
-Shotcraft opens GNOME's own screenshot screen instead and takes your picture straight
-into the editor.
+"New screenshot" opens the next picture in a new window. The window you were in stays open
+with its picture, minimized, so you can go back to it.
+
+On GNOME with Wayland, the first capture asks whether Shotcraft may take screenshots, and
+GNOME remembers your answer. The desktop doesn't share its list of windows there, so the
+Window mode can't pick one; use Selection to draw around it. If you answered no, this
+clears the answer so that you're asked again (the last value is empty for Shotcraft started
+from a terminal; a Snap or an installed package may use another name):
+
+```sh
+gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore \
+  --object-path /org/freedesktop/impl/portal/PermissionStore \
+  --method org.freedesktop.impl.portal.PermissionStore.DeletePermission \
+  screenshot screenshot ''
+```
 
 Other keys: Ctrl+Z, Ctrl+Y, Ctrl+C, Ctrl+S, Ctrl+Shift+S, Ctrl+N, Ctrl+O, Ctrl+0, Ctrl+1.
 

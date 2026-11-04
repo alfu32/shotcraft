@@ -81,7 +81,7 @@ impl Editor {
             self.save();
         }
         if new_shot {
-            action = self.request(Pending::NewScreenshot);
+            action = Some(EditorAction::NewScreenshot);
         }
         if open {
             action = action.or(self.pick_file_to_open());
@@ -171,7 +171,7 @@ impl Editor {
                     if theme::icon_button(ui, Icon::Camera, false, true, "New screenshot (Ctrl+N)")
                         .clicked()
                     {
-                        action = self.request(Pending::NewScreenshot);
+                        action = Some(EditorAction::NewScreenshot);
                     }
                     if theme::icon_button(ui, Icon::Open, false, true, "Open a picture (Ctrl+O)")
                         .clicked()

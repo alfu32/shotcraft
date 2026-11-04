@@ -17,6 +17,7 @@ use egui::ViewportCommand;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use capture::{CaptureError, Captured};
@@ -34,7 +35,6 @@ Usage: shotcraft [OPTIONS] [PICTURE]
 
   PICTURE              Annotate this picture instead of taking a screenshot
   --delay SECONDS      Wait before taking the screenshot
-  --picker             Let the desktop's own picker choose what to capture
   --demo               Try the app on a made-up desktop picture
   --view VIEW          With --demo or --screenshot, start in: capture, editor
   --benchmark TIER     Time the drawing work and print it: small, medium, high, heavy
@@ -59,7 +59,6 @@ enum StartView {
 struct Options {
     file: Option<PathBuf>,
     delay: u32,
-    picker: bool,
     demo: bool,
     view: Option<String>,
     screenshot: Option<PathBuf>,
@@ -76,7 +75,6 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Opti
             "--version" | "-V" => options.show_version = true,
             "--help" | "-h" => options.show_help = true,
             "--demo" => options.demo = true,
-            "--picker" => options.picker = true,
             "--delay" => {
                 let value = args.next().ok_or("--delay needs a number of seconds")?;
                 options.delay = value
@@ -120,12 +118,61 @@ fn start_view(options: &Options) -> Result<StartView, String> {
 
 enum Screen {
     Capture(Box<Overlay>),
+    AskingPermission(Box<AskingPermission>),
     Edit(Box<Editor>),
 }
 
 impl Screen {
+    /// Whether this screen covers the whole desktop.
     fn is_capture(&self) -> bool {
-        matches!(self, Self::Capture(_))
+        !matches!(self, Self::Edit(_))
+    }
+}
+
+/// GNOME only lets the focused app ask for permission to take screenshots, so the
+/// question waits until this window has focus. The answer is remembered by the desktop.
+struct AskingPermission {
+    overlay: Overlay,
+    answer: Option<mpsc::Receiver<Result<Captured, CaptureError>>>,
+}
+
+impl AskingPermission {
+    fn new() -> Self {
+        Self {
+            overlay: Overlay::new(
+                None,
+                Some(
+                    "Shotcraft needs permission to capture the screen.\nThe desktop asks you once."
+                        .to_owned(),
+                ),
+            ),
+            answer: None,
+        }
+    }
+
+    /// The desktop's answer, once it has given one.
+    fn poll(&mut self, ctx: &egui::Context) -> Option<Result<Captured, CaptureError>> {
+        // The question can take a while, and focus can arrive without any other event.
+        ctx.request_repaint_after(Duration::from_millis(100));
+        let Some(answer) = &self.answer else {
+            if ctx.input(|input| input.viewport().focused == Some(true)) {
+                let (sender, receiver) = mpsc::channel();
+                let waker = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(capture::grab_desktop());
+                    waker.request_repaint();
+                });
+                self.answer = Some(receiver);
+            }
+            return None;
+        };
+        match answer.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(CaptureError::Failed(
+                "The screenshot request stopped unexpectedly.".to_owned(),
+            ))),
+        }
     }
 }
 
@@ -151,9 +198,9 @@ struct App {
     exit_code: Arc<AtomicU8>,
 }
 
-/// Starts a new copy of the app and leaves. A fresh start is the dependable way
-/// to get this window off the screen before the next picture is taken.
-fn retake(delay: u32, picker: bool) -> Result<(), String> {
+/// Starts a new copy of the app, which takes the next picture in its own window. It waits
+/// a moment first, so whoever calls this can get its own window off the screen.
+fn start_capture(delay: u32) -> Result<(), String> {
     // Inside an AppImage the running file disappears when this copy exits.
     let program = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
@@ -161,9 +208,6 @@ fn retake(delay: u32, picker: bool) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let mut command = std::process::Command::new(program);
     command.arg("--delay").arg(delay.to_string());
-    if picker {
-        command.arg("--picker");
-    }
     command.spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -184,26 +228,23 @@ impl App {
                 self.begin_editing(ctx, Editor::new(image, Vec::new()));
             }
             OverlayAction::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
-            OverlayAction::Retake { delay, picker } => match retake(delay, picker) {
-                Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
-                Err(error) => {
-                    self.screen = Screen::Capture(Box::new(Overlay::new(
-                        None,
-                        Some(format!("Could not start a new capture: {error}")),
-                        capture::has_system_picker(),
-                    )));
-                }
-            },
+            OverlayAction::Retake { delay } => self.retake(ctx, delay),
             OverlayAction::Open(path) => match Editor::open(&path) {
                 Ok(editor) => self.begin_editing(ctx, editor),
                 Err(error) => {
-                    self.screen = Screen::Capture(Box::new(Overlay::new(
-                        None,
-                        Some(error),
-                        capture::has_system_picker(),
-                    )));
+                    self.screen = capture_message(error);
                 }
             },
+        }
+    }
+
+    /// Replaces this window with a fresh capture.
+    fn retake(&mut self, ctx: &egui::Context, delay: u32) {
+        match start_capture(delay) {
+            Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Err(error) => {
+                self.screen = capture_message(format!("Could not start a new capture: {error}"));
+            }
         }
     }
 
@@ -288,7 +329,9 @@ impl eframe::App for App {
         self.advance_screenshot_run(&ctx);
 
         let title = match &self.screen {
-            Screen::Capture(_) => format!("{APP_NAME} {VERSION}"),
+            Screen::Capture(_) | Screen::AskingPermission(_) => {
+                format!("{APP_NAME} {VERSION}")
+            }
             Screen::Edit(editor) => editor.title(),
         };
         if title != self.title {
@@ -302,15 +345,30 @@ impl eframe::App for App {
                     self.apply_overlay_action(&ctx, action);
                 }
             }
+            Screen::AskingPermission(asking) => {
+                let action = asking.overlay.ui(&ctx, ui);
+                let answer = asking.poll(&ctx);
+                if let Some(action) = action {
+                    self.apply_overlay_action(&ctx, action);
+                } else if let Some(answer) = answer {
+                    match answer {
+                        // This picture shows this window, so the real one comes from a fresh start.
+                        Ok(_) => self.retake(&ctx, 0),
+                        Err(error) => self.screen = capture_message(error.to_string()),
+                    }
+                }
+            }
             Screen::Edit(editor) => match editor.ui(&ctx, ui) {
                 Some(EditorAction::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
-                Some(EditorAction::NewScreenshot) => match retake(0, false) {
-                    Ok(()) => {
-                        // Already confirmed by the person, so nothing should stop the close.
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                Some(EditorAction::NewScreenshot) => {
+                    // This window keeps its picture, out of the way of the next one.
+                    match start_capture(0) {
+                        Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+                        Err(error) => {
+                            editor.show_status(format!("Could not start a new capture: {error}"));
+                        }
                     }
-                    Err(error) => eprintln!("Could not start a new capture: {error}"),
-                },
+                }
                 None => {}
             },
         }
@@ -322,7 +380,7 @@ fn build_screen(options: &Options, view: StartView) -> Screen {
         let (width, height) = (1920, 1200);
         let shot = demo::desktop(width, height);
         return match view {
-            StartView::Capture => Screen::Capture(Box::new(Overlay::new(Some(shot), None, false))),
+            StartView::Capture => Screen::Capture(Box::new(Overlay::new(Some(shot), None))),
             StartView::Editor => {
                 let notes = demo::annotations(width as f32, height as f32);
                 let mut editor = Editor::new(shot.image, notes);
@@ -336,11 +394,7 @@ fn build_screen(options: &Options, view: StartView) -> Screen {
     if let Some(path) = &options.file {
         return match Editor::open(path) {
             Ok(editor) => Screen::Edit(Box::new(editor)),
-            Err(error) => Screen::Capture(Box::new(Overlay::new(
-                None,
-                Some(error),
-                capture::has_system_picker(),
-            ))),
+            Err(error) => capture_message(error),
         };
     }
 
@@ -351,49 +405,19 @@ fn build_screen(options: &Options, view: StartView) -> Screen {
     } else if std::env::args_os().any(|arg| arg == "--delay") {
         std::thread::sleep(Duration::from_millis(350));
     }
-    let has_picker = capture::has_system_picker();
-    let screen = if options.picker {
-        from_picker(capture::grab_with_system_picker(), has_picker)
-    } else {
-        from_desktop(
-            capture::grab_desktop(),
-            capture::grab_with_system_picker,
-            has_picker,
-        )
-    };
-    // Cancelling the desktop's own picker means the person changed their mind.
-    screen.unwrap_or_else(|| std::process::exit(0))
+    from_desktop(capture::grab_desktop())
 }
 
-fn capture_message(message: String, has_picker: bool) -> Screen {
-    Screen::Capture(Box::new(Overlay::new(None, Some(message), has_picker)))
+fn capture_message(message: String) -> Screen {
+    Screen::Capture(Box::new(Overlay::new(None, Some(message))))
 }
 
-/// The screen after the desktop's own picker. Its answer is already the chosen area,
-/// so it goes straight to the editor. `None` means the person cancelled.
-fn from_picker(result: Result<Captured, CaptureError>, has_picker: bool) -> Option<Screen> {
+/// The screen after asking for the whole desktop.
+fn from_desktop(result: Result<Captured, CaptureError>) -> Screen {
     match result {
-        Ok(shot) => Some(Screen::Edit(Box::new(Editor::new(shot.image, Vec::new())))),
-        Err(CaptureError::Cancelled) => None,
-        Err(error) => Some(capture_message(error.to_string(), has_picker)),
-    }
-}
-
-/// The screen after asking for the whole desktop. When the desktop refuses, its own
-/// picker still works, because the person chooses there and so no permission is needed.
-fn from_desktop(
-    result: Result<Captured, CaptureError>,
-    picker: impl FnOnce() -> Result<Captured, CaptureError>,
-    has_picker: bool,
-) -> Option<Screen> {
-    match result {
-        Ok(shot) => Some(Screen::Capture(Box::new(Overlay::new(
-            Some(shot),
-            None,
-            has_picker,
-        )))),
-        Err(CaptureError::Refused) if has_picker => from_picker(picker(), has_picker),
-        Err(error) => Some(capture_message(error.to_string(), has_picker)),
+        Ok(shot) => Screen::Capture(Box::new(Overlay::new(Some(shot), None))),
+        Err(CaptureError::Refused) => Screen::AskingPermission(Box::new(AskingPermission::new())),
+        Err(error) => capture_message(error.to_string()),
     }
 }
 
@@ -636,34 +660,25 @@ mod tests {
 
     #[test]
     fn a_full_desktop_picture_opens_the_capture_screen() {
-        let picker = || panic!("the picker is not needed");
-        assert!(from_desktop(shot(), picker, true).unwrap().is_capture());
+        assert!(matches!(from_desktop(shot()), Screen::Capture(_)));
     }
 
     #[test]
-    fn a_refusal_falls_back_to_the_desktop_picker_and_then_the_editor() {
-        let screen = from_desktop(Err(CaptureError::Refused), shot, true).unwrap();
-        assert!(!screen.is_capture(), "the picked area goes to the editor");
+    fn a_refusal_asks_for_permission_from_this_apps_own_window() {
+        let screen = from_desktop(Err(CaptureError::Refused));
+        assert!(matches!(screen, Screen::AskingPermission(_)));
+        assert!(screen.is_capture(), "it opens like the capture screen");
     }
 
     #[test]
-    fn cancelling_the_fallback_picker_closes_the_app() {
-        let picker = || Err(CaptureError::Cancelled);
-        assert!(from_desktop(Err(CaptureError::Refused), picker, true).is_none());
+    fn a_failure_explains_itself_on_the_capture_screen() {
+        let screen = from_desktop(Err(CaptureError::Failed("no display".into())));
+        assert!(matches!(screen, Screen::Capture(_)));
     }
 
     #[test]
-    fn a_failing_fallback_picker_explains_itself_on_the_capture_screen() {
-        let picker = || Err(CaptureError::Failed("no picker".into()));
-        let screen = from_desktop(Err(CaptureError::Refused), picker, true).unwrap();
-        assert!(screen.is_capture());
-    }
-
-    #[test]
-    fn without_a_picker_a_refusal_is_reported() {
-        let picker = || panic!("there is no picker to ask");
-        let screen = from_desktop(Err(CaptureError::Refused), picker, false).unwrap();
-        assert!(screen.is_capture());
+    fn the_picker_option_is_gone() {
+        assert!(parse(&["--picker"]).is_err());
     }
 
     #[test]

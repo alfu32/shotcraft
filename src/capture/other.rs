@@ -123,13 +123,3 @@ fn list_windows(left: f32, top: f32, scale: f32, bounds: Rect) -> Vec<WindowInfo
     listed.sort_by_key(|(z, _)| std::cmp::Reverse(*z));
     listed.into_iter().map(|(_, info)| info).collect()
 }
-
-pub fn grab_with_system_picker() -> Result<Captured, CaptureError> {
-    Err(CaptureError::Failed(
-        "This system has no screenshot picker of its own.".into(),
-    ))
-}
-
-pub fn has_system_picker() -> bool {
-    false
-}
