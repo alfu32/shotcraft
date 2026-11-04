@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shotcraft
+Comment=Take screenshots, then crop, annotate and add notes
+Exec=shotcraft %f
+Icon=shotcraft
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;screen;capture;annotate;crop;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;

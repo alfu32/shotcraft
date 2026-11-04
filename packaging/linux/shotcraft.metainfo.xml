@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.alfu32.shotcraft</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Shotcraft</name>
+  <summary>Take screenshots, then crop, annotate and add notes</summary>
+  <description>
+    <p>Capture your screen, then crop the picture, draw on it, highlight, add text
+    and sticky notes, and hide private details before saving or copying it.</p>
+  </description>
+  <launchable type="desktop-id">shotcraft.desktop</launchable>
+  <provides>
+    <binary>shotcraft</binary>
+  </provides>
+  <url type="homepage">https://github.com/alfu32/shotcraft</url>
+  <url type="bugtracker">https://github.com/alfu32/shotcraft/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

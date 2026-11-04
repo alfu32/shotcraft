@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Shotcraft" Manufacturer="Shotcraft" Version="$(var.Version)"
+           UpgradeCode="D35363BF-6DDD-4482-9F77-90F48F0CFF15" Scope="perMachine" Compressed="yes" Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Shotcraft is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <StandardDirectory Id="ProgramFiles6432Folder"><Directory Id="INSTALLFOLDER" Name="Shotcraft" /></StandardDirectory>
+    <Feature Id="Main" Title="Shotcraft" Level="1"><ComponentGroupRef Id="ShotcraftFiles" /><ComponentRef Id="MenuShortcut" /></Feature>
+    <StandardDirectory Id="ProgramMenuFolder"><Directory Id="ShotcraftMenu" Name="Shotcraft">
+      <Component Id="MenuShortcut" Guid="*">
+        <Shortcut Id="StartShotcraft" Name="Shotcraft" Target="[INSTALLFOLDER]shotcraft.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RemoveFolder Id="RemoveShotcraftMenu" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\Shotcraft" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Directory></StandardDirectory>
+  </Package>
+  <Fragment><ComponentGroup Id="ShotcraftFiles" Directory="INSTALLFOLDER"><Files Include="$(var.Stage)\**" /></ComponentGroup></Fragment>
+</Wix>
