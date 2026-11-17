@@ -29,7 +29,41 @@ try {
   $Executable = Join-Path $Installed.InstallLocation 'shotcraft.exe'
   python -c "import subprocess,sys; actual=subprocess.check_output([sys.argv[1],'--version'],text=True).strip(); assert actual=='Shotcraft '+sys.argv[2],actual; print(actual)" $Executable $Version
   if ($LASTEXITCODE -ne 0) { throw 'Installed MSIX command launch failed' }
+
+  # Started the way people start it, Shotcraft must show only its own window, never a console.
+  $Alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\shotcraft.exe'
+  $Launches = [ordered]@{
+    'start-menu' = { Start-Process "shell:AppsFolder\$($Installed.PackageFamilyName)!Shotcraft" }
+    'alias' = { Start-Process -FilePath $Alias }
+  }
+  $Failures = @()
+  foreach ($How in $Launches.Keys) {
+    Get-Process shotcraft -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ($How -eq 'alias' -and -not (Test-Path $Alias)) { $Failures += 'the shotcraft.exe command alias was not installed'; continue }
+    & $Launches[$How]
+    $Process = $null
+    for ($Try = 0; $Try -lt 80 -and -not $Process; $Try++) {
+      Start-Sleep -Milliseconds 250
+      $Process = Get-Process shotcraft -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+    if (-not $Process) { $Failures += "Shotcraft did not start from the $How"; continue }
+    Start-Sleep -Seconds 4
+    $Report = Join-Path $Assets "console-check-$Arch-$How.json"
+    python (Join-Path $PSScriptRoot 'console_check.py') $Process.Id $Report
+    $Outcome = $LASTEXITCODE
+    $Children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)" | ForEach-Object { $_.Name })
+    Write-Host "Launched from the ${How}: $(Get-Content $Report -Raw) children=[$($Children -join ', ')]"
+    Get-Process shotcraft -ErrorAction SilentlyContinue | Stop-Process -Force
+    Remove-Item $Report -Force
+    if ($Outcome -eq 2) { $Failures += "Shotcraft stopped by itself after starting from the $How" }
+    elseif ($Outcome -ne 0) { $Failures += "Shotcraft opened a console when started from the $How" }
+    if ($Children | Where-Object { $_ -match '^(conhost|OpenConsole|WindowsTerminal)\.exe$' }) {
+      $Failures += "Shotcraft started a terminal process when started from the $How"
+    }
+  }
+  if ($Failures) { throw ($Failures -join '; ') }
 } finally {
+  Get-Process shotcraft -ErrorAction SilentlyContinue | Stop-Process -Force
   try {
     if ($Installed) { Remove-AppxPackage -Package $Installed.PackageFullName -ErrorAction Stop }
   } finally {
