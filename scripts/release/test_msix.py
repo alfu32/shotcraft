@@ -81,6 +81,9 @@ class MsixTests(unittest.TestCase):
             self.assertEqual(package.get("Version"), "1.41.1.0")
             self.assertEqual(root.find(name + "Properties/" + name + "PublisherDisplayName").text, "K3D0")
             self.assertIn(b"windows.appExecutionAlias", data)
+            alias = root.find(".//{" + msix.NS["uap5"] + "}AppExecutionAlias")
+            self.assertEqual(alias.get("{" + msix.NS["desktop4"] + "}Subsystem"), "windows")
+            self.assertEqual(alias.find("{" + msix.NS["uap5"] + "}ExecutionAlias").get("Alias"), "shotcraft.exe")
             msix.check_manifest(data, "0.41.1", arch)
         self.assertEqual(msix.package_version("1.0.0"), "2.0.0.0")
         for version in ("v1.0.0", "0.01.0", "65535.0.0", "0.65536.0", "0.0.65536"):

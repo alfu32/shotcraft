@@ -17,7 +17,9 @@ NS = {
     "": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
     "uap": "http://schemas.microsoft.com/appx/manifest/uap/windows10",
     "uap3": "http://schemas.microsoft.com/appx/manifest/uap/windows10/3",
+    "uap5": "http://schemas.microsoft.com/appx/manifest/uap/windows10/5",
     "desktop": "http://schemas.microsoft.com/appx/manifest/desktop/windows10",
+    "desktop4": "http://schemas.microsoft.com/appx/manifest/desktop/windows10/4",
     "rescap": "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities",
 }
 for prefix, namespace in NS.items():
@@ -60,7 +62,7 @@ def manifest(version, arch, config=None):
         element.text = text
         return element
 
-    root = ET.Element("{" + NS[""] + "}Package", IgnorableNamespaces="uap uap3 desktop rescap")
+    root = ET.Element("{" + NS[""] + "}Package", IgnorableNamespaces="uap uap5 desktop4 rescap")
     add(root, "Identity", Name=config["name"], Publisher=config["publisher"],
         Version=package_version(version, config), ProcessorArchitecture=arch)
     properties = add(root, "Properties")
@@ -77,9 +79,12 @@ def manifest(version, arch, config=None):
         Description="Take screenshots, then crop, annotate and add notes", BackgroundColor="transparent",
         Square150x150Logo="Assets\\Square150x150Logo.png", Square44x44Logo="Assets\\Square44x44Logo.png")
     extensions = add(application, "Extensions")
-    alias = add(extensions, "uap3:Extension", Category="windows.appExecutionAlias",
+    # Say outright that the command alias starts a windowed app, so Windows never gives it a console.
+    alias = add(extensions, "uap5:Extension", Category="windows.appExecutionAlias",
                 Executable="shotcraft.exe", EntryPoint="Windows.FullTrustApplication")
-    add(add(alias, "uap3:AppExecutionAlias"), "desktop:ExecutionAlias", Alias="shotcraft.exe")
+    alias_element = add(alias, "uap5:AppExecutionAlias")
+    alias_element.set("{" + NS["desktop4"] + "}Subsystem", "windows")
+    add(alias_element, "uap5:ExecutionAlias", Alias="shotcraft.exe")
     add(add(root, "Capabilities"), "rescap:Capability", Name="runFullTrust")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
