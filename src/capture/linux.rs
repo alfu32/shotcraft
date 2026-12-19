@@ -1,6 +1,6 @@
 //! Linux: X11 is read directly; Wayland only allows screenshots through the desktop portal.
 
-use egui::{Rect, pos2, vec2};
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use image::RgbaImage;
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -52,7 +52,15 @@ fn portal_screenshot(timeout: Duration) -> Result<Captured, CaptureError> {
     let image = image::open(&path)
         .map_err(|error| failed(format!("Could not read {}: {error}", path.display())))?
         .to_rgba8();
-    Ok(whole_picture(image))
+    let mut captured = whole_picture(image);
+    let size = vec2(
+        captured.image.width() as f32,
+        captured.image.height() as f32,
+    );
+    if let Some(monitors) = xwayland_monitors().and_then(|found| fit_monitors(&found, size)) {
+        captured.monitors = monitors;
+    }
+    Ok(captured)
 }
 
 fn whole_picture(image: RgbaImage) -> Captured {
@@ -65,6 +73,32 @@ fn whole_picture(image: RgbaImage) -> Captured {
         monitors: vec![rect],
         windows: Vec::new(),
     }
+}
+
+/// The portal doesn't say where each display is, but the X11 compatibility layer does.
+fn xwayland_monitors() -> Option<Vec<Rect>> {
+    let (connection, screen_number) = x11rb::connect(None).ok()?;
+    let root = connection.setup().roots.get(screen_number)?.root;
+    x11_monitors(&connection, root)
+}
+
+/// Scales the displays onto a picture of them all. Gives up if the shapes don't agree.
+fn fit_monitors(monitors: &[Rect], picture: Vec2) -> Option<Vec<Rect>> {
+    let all = monitors.iter().copied().reduce(Rect::union)?;
+    if all.width() < 1.0 || all.height() < 1.0 {
+        return None;
+    }
+    let scale = picture / all.size();
+    if (scale.x / scale.y - 1.0).abs() > 0.01 {
+        return None;
+    }
+    let place = |p: Pos2| ((p - all.min) * scale).to_pos2();
+    Some(
+        monitors
+            .iter()
+            .map(|monitor| Rect::from_min_max(place(monitor.min), place(monitor.max)))
+            .collect(),
+    )
 }
 
 fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
@@ -405,6 +439,21 @@ mod tests {
     fn a_short_picture_is_an_error_not_a_crash() {
         assert!(convert_pixels(&[0; 4], 2, 2, 32, false, (0xff0000, 0xff00, 0xff)).is_err());
         assert!(convert_pixels(&[0; 64], 2, 2, 24, false, (0xff0000, 0xff00, 0xff)).is_err());
+    }
+
+    #[test]
+    fn displays_are_placed_on_the_desktop_picture() {
+        let displays = [
+            Rect::from_min_size(pos2(0.0, 376.0), vec2(1920.0, 1080.0)),
+            Rect::from_min_size(pos2(1920.0, 0.0), vec2(1920.0, 1080.0)),
+        ];
+        let same = fit_monitors(&displays, vec2(3840.0, 1456.0)).unwrap();
+        assert_eq!(same, displays);
+        let doubled = fit_monitors(&displays, vec2(7680.0, 2912.0)).unwrap();
+        assert_eq!(doubled[1].min, pos2(3840.0, 0.0));
+        assert_eq!(doubled[0].size(), vec2(3840.0, 2160.0));
+        assert!(fit_monitors(&displays, vec2(1920.0, 1080.0)).is_none());
+        assert!(fit_monitors(&[], vec2(1920.0, 1080.0)).is_none());
     }
 
     #[test]

@@ -5,11 +5,15 @@ mod capture;
 mod demo;
 mod doc;
 mod editor;
+mod home;
 mod icons;
+mod method;
 mod overlay;
 mod render;
 mod selection;
+mod support;
 mod theme;
+mod titlebar;
 
 use eframe::egui_wgpu::wgpu::PowerPreference;
 use eframe::{Renderer, egui};
@@ -22,6 +26,8 @@ use std::time::Duration;
 
 use capture::{CaptureError, Captured};
 use editor::{Editor, EditorAction};
+use home::{Home, HomeAction};
+use method::{Method, Request};
 use overlay::{Overlay, OverlayAction};
 
 pub const APP_NAME: &str = "Shotcraft";
@@ -34,15 +40,22 @@ Shotcraft: take a screenshot, then crop, annotate and add notes.
 Usage: shotcraft [OPTIONS] [PICTURE]
 
   PICTURE              Annotate this picture instead of taking a screenshot
-  --delay SECONDS      Wait before taking the screenshot
+  --capture METHOD     Start capturing right away: all, display, window, rectangle,
+                       freeform
+  --delay SECONDS      Wait this long before taking the picture
   --demo               Try the app on a made-up desktop picture
-  --view VIEW          With --demo or --screenshot, start in: capture, editor
+  --view VIEW          With --demo or --screenshot, start in: home, capture, editor
   --benchmark TIER     Time the drawing work and print it: small, medium, high, heavy
   --screenshot FILE    Draw about 120 frames of the made-up desktop, save the
                        window as a PNG picture, then exit
   --version            Show the version
   --help               Show this help
 ";
+
+const EDITOR_SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+const EDITOR_SMALLEST: egui::Vec2 = egui::vec2(980.0, 560.0);
+/// How long a window that was just closed or minimized may take to leave the screen.
+const WINDOW_HIDES: Duration = Duration::from_millis(450);
 
 /// Frames drawn before `--screenshot` saves its picture.
 const SCREENSHOT_FRAME: u64 = 120;
@@ -51,6 +64,7 @@ const SCREENSHOT_GIVE_UP_FRAME: u64 = 600;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum StartView {
+    Home,
     Capture,
     Editor,
 }
@@ -58,6 +72,7 @@ enum StartView {
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     file: Option<PathBuf>,
+    capture: Option<Method>,
     delay: u32,
     demo: bool,
     view: Option<String>,
@@ -65,6 +80,15 @@ struct Options {
     benchmark: Option<String>,
     show_version: bool,
     show_help: bool,
+}
+
+impl Options {
+    fn request(&self) -> Request {
+        Request {
+            method: self.capture.unwrap_or_default(),
+            delay: self.delay,
+        }
+    }
 }
 
 fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Options, String> {
@@ -75,6 +99,15 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Opti
             "--version" | "-V" => options.show_version = true,
             "--help" | "-h" => options.show_help = true,
             "--demo" => options.demo = true,
+            "--capture" => {
+                let value = args.next().ok_or("--capture needs a method")?;
+                let value = value.to_string_lossy();
+                options.capture = Some(Method::from_name(&value).ok_or_else(|| {
+                    format!(
+                        "Unknown method: {value} (use all, display, window, rectangle or freeform)"
+                    )
+                })?);
+            }
             "--delay" => {
                 let value = args.next().ok_or("--delay needs a number of seconds")?;
                 options.delay = value
@@ -83,7 +116,7 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Opti
                     .map_err(|_| "--delay needs a whole number of seconds")?;
             }
             "--view" => {
-                let value = args.next().ok_or("--view needs: capture or editor")?;
+                let value = args.next().ok_or("--view needs: home, capture or editor")?;
                 options.view = Some(value.to_string_lossy().into_owned());
             }
             "--benchmark" => {
@@ -111,12 +144,16 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Opti
 fn start_view(options: &Options) -> Result<StartView, String> {
     match options.view.as_deref() {
         None | Some("capture") => Ok(StartView::Capture),
+        Some("home") => Ok(StartView::Home),
         Some("editor") => Ok(StartView::Editor),
-        Some(other) => Err(format!("Unknown view: {other} (use capture or editor)")),
+        Some(other) => Err(format!(
+            "Unknown view: {other} (use home, capture or editor)"
+        )),
     }
 }
 
 enum Screen {
+    Home(Box<Home>),
     Capture(Box<Overlay>),
     AskingPermission(Box<AskingPermission>),
     Edit(Box<Editor>),
@@ -125,26 +162,29 @@ enum Screen {
 impl Screen {
     /// Whether this screen covers the whole desktop.
     fn is_capture(&self) -> bool {
-        !matches!(self, Self::Edit(_))
+        matches!(self, Self::Capture(_) | Self::AskingPermission(_))
     }
 }
 
 /// GNOME only lets the focused app ask for permission to take screenshots, so the
 /// question waits until this window has focus. The answer is remembered by the desktop.
 struct AskingPermission {
+    request: Request,
     overlay: Overlay,
     answer: Option<mpsc::Receiver<Result<Captured, CaptureError>>>,
 }
 
 impl AskingPermission {
-    fn new() -> Self {
+    fn new(request: Request) -> Self {
         Self {
+            request,
             overlay: Overlay::new(
                 None,
                 Some(
                     "Shotcraft needs permission to capture the screen.\nThe desktop asks you once."
                         .to_owned(),
                 ),
+                request.method,
             ),
             answer: None,
         }
@@ -190,6 +230,8 @@ const RUN_FAILED: u8 = 2;
 
 struct App {
     screen: Screen,
+    /// The capture this copy of the app was started for.
+    request: Request,
     run: Option<ScreenshotRun>,
     /// Keeps the window at its given size instead of going fullscreen, for tries and tests.
     windowed: bool,
@@ -200,25 +242,37 @@ struct App {
 
 /// Starts a new copy of the app, which takes the next picture in its own window. It waits
 /// a moment first, so whoever calls this can get its own window off the screen.
-fn start_capture(delay: u32) -> Result<(), String> {
+fn start_capture(request: Request) -> Result<(), String> {
     // Inside an AppImage the running file disappears when this copy exits.
     let program = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .map_or_else(std::env::current_exe, Ok)
         .map_err(|error| error.to_string())?;
     let mut command = std::process::Command::new(program);
-    command.arg("--delay").arg(delay.to_string());
+    command.args(request.arguments());
     command.spawn().map_err(|error| error.to_string())?;
     Ok(())
 }
 
 impl App {
-    fn begin_editing(&mut self, ctx: &egui::Context, editor: Editor) {
+    fn begin_editing(&mut self, ctx: &egui::Context, mut editor: Editor) {
+        editor.request = self.request;
         self.screen = Screen::Edit(Box::new(editor));
+        self.become_window(ctx, EDITOR_SIZE, EDITOR_SMALLEST);
+    }
+
+    fn go_home(&mut self, ctx: &egui::Context, message: Option<String>) {
+        self.screen = Screen::Home(Box::new(Home::new(self.request, message)));
+        self.become_window(ctx, home::SIZE, home::SIZE);
+    }
+
+    /// Turns the window, which may cover the whole screen, into an ordinary one.
+    fn become_window(&self, ctx: &egui::Context, size: egui::Vec2, smallest: egui::Vec2) {
         if !self.windowed {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(1280.0, 800.0)));
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(!titlebar::OWN));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(smallest));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
     }
 
@@ -227,23 +281,17 @@ impl App {
             OverlayAction::Captured(image) => {
                 self.begin_editing(ctx, Editor::new(image, Vec::new()));
             }
-            OverlayAction::Exit => ctx.send_viewport_cmd(ViewportCommand::Close),
-            OverlayAction::Retake { delay } => self.retake(ctx, delay),
-            OverlayAction::Open(path) => match Editor::open(&path) {
-                Ok(editor) => self.begin_editing(ctx, editor),
-                Err(error) => {
-                    self.screen = capture_message(error);
-                }
-            },
+            OverlayAction::Cancel => self.go_home(ctx, None),
         }
     }
 
-    /// Replaces this window with a fresh capture.
-    fn retake(&mut self, ctx: &egui::Context, delay: u32) {
-        match start_capture(delay) {
+    /// Leaves the capture to a fresh copy of the app and takes this window away at once.
+    fn hand_over(&mut self, ctx: &egui::Context, request: Request) {
+        self.request = request;
+        match start_capture(request) {
             Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
             Err(error) => {
-                self.screen = capture_message(format!("Could not start a new capture: {error}"));
+                self.go_home(ctx, Some(format!("Could not start the capture: {error}")));
             }
         }
     }
@@ -316,7 +364,8 @@ fn save_window_picture(image: &egui::ColorImage, path: &std::path::Path) -> Resu
 
 impl eframe::App for App {
     /// The picture from `--screenshot` must not depend on what the mouse happens to do.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        titlebar::release_after_drag(ctx, raw);
         if self.run.is_some() {
             raw.events.clear();
             raw.hovered_files.clear();
@@ -329,7 +378,7 @@ impl eframe::App for App {
         self.advance_screenshot_run(&ctx);
 
         let title = match &self.screen {
-            Screen::Capture(_) | Screen::AskingPermission(_) => {
+            Screen::Home(_) | Screen::Capture(_) | Screen::AskingPermission(_) => {
                 format!("{APP_NAME} {VERSION}")
             }
             Screen::Edit(editor) => editor.title(),
@@ -340,6 +389,14 @@ impl eframe::App for App {
         }
 
         match &mut self.screen {
+            Screen::Home(home) => match home.ui(&ctx, ui) {
+                Some(HomeAction::Capture(request)) => self.hand_over(&ctx, request),
+                Some(HomeAction::Open(path)) => match Editor::open(&path) {
+                    Ok(editor) => self.begin_editing(&ctx, editor),
+                    Err(error) => self.screen = home_message(self.request, error),
+                },
+                None => {}
+            },
             Screen::Capture(overlay) => {
                 if let Some(action) = overlay.ui(&ctx, ui) {
                     self.apply_overlay_action(&ctx, action);
@@ -353,16 +410,19 @@ impl eframe::App for App {
                 } else if let Some(answer) = answer {
                     match answer {
                         // This picture shows this window, so the real one comes from a fresh start.
-                        Ok(_) => self.retake(&ctx, 0),
-                        Err(error) => self.screen = capture_message(error.to_string()),
+                        Ok(_) => {
+                            let request = asking.request;
+                            self.hand_over(&ctx, request);
+                        }
+                        Err(error) => self.go_home(&ctx, Some(error.to_string())),
                     }
                 }
             }
             Screen::Edit(editor) => match editor.ui(&ctx, ui) {
                 Some(EditorAction::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
-                Some(EditorAction::NewScreenshot) => {
+                Some(EditorAction::NewScreenshot(request)) => {
                     // This window keeps its picture, out of the way of the next one.
-                    match start_capture(0) {
+                    match start_capture(request) {
                         Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
                         Err(error) => {
                             editor.show_status(format!("Could not start a new capture: {error}"));
@@ -380,7 +440,12 @@ fn build_screen(options: &Options, view: StartView) -> Screen {
         let (width, height) = (1920, 1200);
         let shot = demo::desktop(width, height);
         return match view {
-            StartView::Capture => Screen::Capture(Box::new(Overlay::new(Some(shot), None))),
+            StartView::Home => home_screen(options.request()),
+            StartView::Capture => Screen::Capture(Box::new(Overlay::new(
+                Some(shot),
+                None,
+                options.request().method,
+            ))),
             StartView::Editor => {
                 let notes = demo::annotations(width as f32, height as f32);
                 let mut editor = Editor::new(shot.image, notes);
@@ -394,30 +459,44 @@ fn build_screen(options: &Options, view: StartView) -> Screen {
     if let Some(path) = &options.file {
         return match Editor::open(path) {
             Ok(editor) => Screen::Edit(Box::new(editor)),
-            Err(error) => capture_message(error),
+            Err(error) => home_message(options.request(), error),
         };
+    }
+    if options.capture.is_none() {
+        return home_screen(options.request());
     }
 
     // Taken before any window exists, so this app can't get in its own picture.
-    // After a fresh start, give the previous window a moment to disappear.
-    if options.delay > 0 {
-        std::thread::sleep(Duration::from_secs(options.delay as u64));
-    } else if std::env::args_os().any(|arg| arg == "--delay") {
-        std::thread::sleep(Duration::from_millis(350));
-    }
-    from_desktop(capture::grab_desktop())
+    // Waiting without a window also leaves the focus alone, so menus stay open.
+    std::thread::sleep(Duration::from_secs(options.delay.into()).max(WINDOW_HIDES));
+    from_desktop(capture::grab_desktop(), options.request())
 }
 
-fn capture_message(message: String) -> Screen {
-    Screen::Capture(Box::new(Overlay::new(None, Some(message))))
+fn home_screen(request: Request) -> Screen {
+    Screen::Home(Box::new(Home::new(request, None)))
+}
+
+fn home_message(request: Request, message: String) -> Screen {
+    Screen::Home(Box::new(Home::new(request, Some(message))))
 }
 
 /// The screen after asking for the whole desktop.
-fn from_desktop(result: Result<Captured, CaptureError>) -> Screen {
+fn from_desktop(result: Result<Captured, CaptureError>, request: Request) -> Screen {
     match result {
-        Ok(shot) => Screen::Capture(Box::new(Overlay::new(Some(shot), None))),
-        Err(CaptureError::Refused) => Screen::AskingPermission(Box::new(AskingPermission::new())),
-        Err(error) => capture_message(error.to_string()),
+        // With nothing left to choose, the picture goes straight to the editor.
+        Ok(shot)
+            if request.method == Method::All
+                || request.method == Method::Display && shot.monitors.len() < 2 =>
+        {
+            let mut editor = Editor::new(shot.image, Vec::new());
+            editor.request = request;
+            Screen::Edit(Box::new(editor))
+        }
+        Ok(shot) => Screen::Capture(Box::new(Overlay::new(Some(shot), None, request.method))),
+        Err(CaptureError::Refused) => {
+            Screen::AskingPermission(Box::new(AskingPermission::new(request)))
+        }
+        Err(error) => home_message(request, error.to_string()),
     }
 }
 
@@ -479,12 +558,17 @@ fn run_with(
     let windowed = options.screenshot.is_some() || options.demo;
     let first = screen.as_ref().expect("screen is ready");
     let fullscreen = first.is_capture() && !windowed;
+    let (size, smallest) = match first {
+        Screen::Home(_) => (home::SIZE, home::SIZE),
+        _ => (EDITOR_SIZE, EDITOR_SMALLEST),
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(format!("{APP_NAME} {VERSION}"))
         .with_app_id("shotcraft")
         .with_icon(window_icon())
-        .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([980.0, 560.0]);
+        .with_decorations(!titlebar::OWN)
+        .with_inner_size(size)
+        .with_min_inner_size(smallest);
     if fullscreen {
         viewport = viewport.with_fullscreen(true).with_decorations(false);
     }
@@ -502,6 +586,7 @@ fn run_with(
         state: Arc::new(AtomicU8::new(RUN_WAITING)),
     });
     let code = exit_code.clone();
+    let request = options.request();
     // Only handed over once a window really exists, so a retry still has it.
     let shared = Arc::new(std::sync::Mutex::new(screen.take()));
     let handed_over = shared.clone();
@@ -523,6 +608,7 @@ fn run_with(
                 run,
                 windowed,
                 title: String::new(),
+                request,
                 exit_code: code,
             }))
         }),
@@ -607,10 +693,25 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_start_takes_a_screenshot() {
+    fn a_plain_start_captures_nothing_and_offers_the_choices() {
         let options = parse(&[]).unwrap();
         assert_eq!(options, Options::default());
-        assert_eq!(start_view(&options), Ok(StartView::Capture));
+        assert!(matches!(
+            build_screen(&options, StartView::Capture),
+            Screen::Home(_)
+        ));
+    }
+
+    #[test]
+    fn a_new_copy_understands_the_request_it_is_given() {
+        for method in Method::EVERY {
+            let request = Request { method, delay: 3 };
+            let options = parse_args(request.arguments().into_iter().map(Into::into)).unwrap();
+            assert_eq!(options.capture, Some(method));
+            assert_eq!(options.request(), request);
+        }
+        assert!(parse(&["--capture"]).is_err());
+        assert!(parse(&["--capture", "everything"]).is_err());
     }
 
     #[test]
@@ -658,22 +759,48 @@ mod tests {
         Ok(demo::desktop(64, 48))
     }
 
+    fn request(method: Method) -> Request {
+        Request { method, delay: 0 }
+    }
+
     #[test]
-    fn a_full_desktop_picture_opens_the_capture_screen() {
-        assert!(matches!(from_desktop(shot()), Screen::Capture(_)));
+    fn methods_with_a_choice_left_open_the_capture_screen() {
+        for method in [Method::Window, Method::Rectangle, Method::Freeform] {
+            assert!(matches!(
+                from_desktop(shot(), request(method)),
+                Screen::Capture(_)
+            ));
+        }
+        let mut two = shot().unwrap();
+        two.monitors.push(two.monitors[0]);
+        assert!(matches!(
+            from_desktop(Ok(two), request(Method::Display)),
+            Screen::Capture(_)
+        ));
+    }
+
+    #[test]
+    fn everything_or_the_only_display_goes_straight_to_the_editor() {
+        for method in [Method::All, Method::Display] {
+            match from_desktop(shot(), request(method)) {
+                Screen::Edit(editor) => assert_eq!(editor.request.method, method),
+                _ => panic!("expected the editor"),
+            }
+        }
     }
 
     #[test]
     fn a_refusal_asks_for_permission_from_this_apps_own_window() {
-        let screen = from_desktop(Err(CaptureError::Refused));
+        let screen = from_desktop(Err(CaptureError::Refused), request(Method::All));
         assert!(matches!(screen, Screen::AskingPermission(_)));
         assert!(screen.is_capture(), "it opens like the capture screen");
     }
 
     #[test]
-    fn a_failure_explains_itself_on_the_capture_screen() {
-        let screen = from_desktop(Err(CaptureError::Failed("no display".into())));
-        assert!(matches!(screen, Screen::Capture(_)));
+    fn a_failure_explains_itself_on_the_start_window() {
+        let failure = Err(CaptureError::Failed("no display".into()));
+        let screen = from_desktop(failure, request(Method::Window));
+        assert!(matches!(screen, Screen::Home(_)));
     }
 
     #[test]

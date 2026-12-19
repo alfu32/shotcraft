@@ -2,10 +2,21 @@
 
 Take a screenshot, then crop it, draw on it and add notes.
 
-Starting Shotcraft freezes your desktop and shows a capture screen modelled on
-GNOME's: choose **Selection**, **Screen** or **Window**, then press the round
-button. The picture opens in an editor with tools in the spirit of the Windows
-snipping tool:
+Starting Shotcraft opens a small window where you choose what to capture:
+
+| Method | What it captures |
+| --- | --- |
+| All | All displays in one picture |
+| Display | The display you click (with one display, right away) |
+| Window | The window you click |
+| Rectangle | The area you drag across |
+| Freeform | The shape you draw; the rest of the picture is transparent |
+
+Shotcraft hides as soon as you choose, then freezes the desktop so you can pick the area. Esc
+cancels and P adds the mouse pointer to the picture. A delay of 3 or 10 seconds gives you time
+to open a menu or popup that would close when another window gets the focus.
+
+The picture opens in an editor with tools in the spirit of the Windows snipping tool:
 
 | Tool | Key | What it does |
 | --- | --- | --- |
@@ -19,12 +30,21 @@ snipping tool:
 
 The Notes panel holds longer notes. They are saved in a text file beside the picture.
 
-"New screenshot" opens the next picture in a new window. The window you were in stays open
-with its picture, minimized, so you can go back to it.
+The editor has the same capture buttons and delay. They open the next picture in a new window,
+and the window you were in stays open with its picture, minimized, so you can go back to it.
+Ctrl+N repeats the last method.
+
+`shotcraft --capture METHOD --delay SECONDS` starts a capture right away, for example from a
+keyboard shortcut. The methods are `all`, `display`, `window`, `rectangle` and `freeform`.
+
+The yellow "Buy me a coffee" button shows a QR code and a link to
+<https://buymeacoffee.com/alfu32>. On Windows and Linux, Shotcraft draws its own title bar,
+with that button beside minimize, maximize and close. On macOS the window keeps its native
+title bar and the button sits below it.
 
 On GNOME with Wayland, the first capture asks whether Shotcraft may take screenshots, and
 GNOME remembers your answer. The desktop doesn't share its list of windows there, so the
-Window mode can't pick one; use Selection to draw around it. If you answered no, this
+Window method asks you to drag around the window instead. If you answered no, this
 clears the answer so that you're asked again (the last value is empty for Shotcraft started
 from a terminal; a Snap or an installed package may use another name):
 

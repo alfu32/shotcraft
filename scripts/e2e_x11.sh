@@ -37,30 +37,37 @@ timeout 90 xterm -geometry 50x12+120+90 -bg '#ffe040' -fg black -e 'sleep 80' &
 sleep 1.5
 timeout 80 "$BIN" >"$OUT/app.log" 2>&1 &
 sleep 3
+HOME_WINDOW=$(xdotool search --name '^Shotcraft' | tail -1)
+echo "start window $HOME_WINDOW: $(xdotool getwindowname "$HOME_WINDOW")"
+step 0-home
+eval "$(xdotool getwindowgeometry --shell "$HOME_WINDOW")"
+# The Rectangle button, fourth of five.
+xdotool mousemove $((X + 442)) $((Y + 106))
+sleep .3
+xdotool click 1
+sleep .6
+xdotool search --name '^Shotcraft' | grep -qx "$HOME_WINDOW" && echo "WRONG: the start window is still there"
+sleep 2.5
 WID=$(xdotool search --name '^Shotcraft' | tail -1)
-echo "window $WID: $(xdotool getwindowname "$WID")"
+echo "capture window $WID: $(xdotool getwindowname "$WID")"
 xdotool windowfocus "$WID"
 xdotool mousemove 1000 300
 step 1-overlay
 drag 60 60 760 520
-step 2-selected
-xdotool mousemove 640 720
-sleep .3
-xdotool click 1
 sleep 1
 step 3-editor
-echo "after the shutter: $(xdotool getwindowname "$WID")"
+echo "after drawing the rectangle: $(xdotool getwindowname "$WID")"
 
 tool r
-drag 300 250 600 450
+drag 300 340 600 540
 tool a
-drag 200 500 350 400
+drag 320 590 350 490
 tool h
-drag 300 200 800 200
+drag 300 290 800 290
 tool p
-drag 700 300 900 500
+drag 700 390 900 590
 tool t
-xdotool mousemove 400 600
+xdotool mousemove 400 660
 sleep .2
 xdotool click 1
 sleep .4
@@ -69,7 +76,7 @@ sleep .4
 xdotool key ctrl+Return
 sleep .4
 tool n
-xdotool mousemove 800 550
+xdotool mousemove 800 610
 sleep .2
 xdotool click 1
 sleep .4
@@ -78,11 +85,11 @@ sleep .4
 xdotool key ctrl+Return
 sleep .4
 tool b
-drag 150 150 280 240
+drag 300 560 420 680
 step 4-marks
 
 tool e
-drag 690 290 910 510
+drag 690 380 910 600
 step 5-erased
 xdotool key ctrl+z
 sleep .4
@@ -91,7 +98,7 @@ step 6-undone
 tool c
 sleep .3
 step 7-crop
-drag 150 110 1000 650
+drag 291 243 800 600
 xdotool key Return
 sleep .6
 step 8-cropped
@@ -100,4 +107,4 @@ sleep 1
 step 9-saved
 echo "after saving: $(xdotool getwindowname "$WID")"
 find "$HOME" -type f -name 'Screenshot*' -printf 'saved: %f %s bytes\n'
-pgrep -f "$BIN" >/dev/null && echo "the app is still running: good"
+pgrep -f "^$BIN --capture rectangle" >/dev/null && echo "the app is still running: good"

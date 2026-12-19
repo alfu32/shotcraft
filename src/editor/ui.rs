@@ -8,11 +8,17 @@ use egui::{
 use super::{Editor, EditorAction, PALETTE, Pending, TOOLS, Tool};
 use crate::doc::Shape;
 use crate::icons::Icon;
-use crate::theme;
+use crate::{theme, titlebar};
 
 impl Editor {
     pub fn ui(&mut self, ctx: &Context, ui: &mut Ui) -> Option<EditorAction> {
-        let mut action = self.shortcuts(ctx);
+        let window = ui.max_rect();
+        // The keys belong to the support window while it is open.
+        let mut action = if self.support.is_open() {
+            None
+        } else {
+            self.shortcuts(ctx)
+        };
 
         if ctx.input(|input| input.viewport().close_requested()) && self.modified() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -30,14 +36,27 @@ impl Editor {
             action = action.or(self.request(Pending::Open(path)));
         }
 
-        if let Some(request) = self.toolbar(ctx, ui) {
+        if titlebar::OWN {
+            let title = self.title();
+            titlebar::show(ui, &title, &mut self.support);
+        }
+        if let Some(request) = self.capture_bar(ui) {
             action = Some(request);
         }
+        self.toolbar(ctx, ui);
         self.properties(ui);
         self.status_bar(ctx, ui);
         self.notes_panel(ui);
         self.canvas(ctx, ui);
+        if titlebar::OWN {
+            titlebar::resize_border(ui, window);
+        }
 
+        // The question about unsaved work comes first.
+        if self.pending.is_some() {
+            self.support.close();
+        }
+        self.support.window(ctx);
         if let Some(request) = self.unsaved_prompt(ctx) {
             action = Some(request);
         }
@@ -81,7 +100,7 @@ impl Editor {
             self.save();
         }
         if new_shot {
-            action = Some(EditorAction::NewScreenshot);
+            action = Some(EditorAction::NewScreenshot(self.request));
         }
         if open {
             action = action.or(self.pick_file_to_open());
@@ -157,28 +176,49 @@ impl Editor {
         action
     }
 
-    fn toolbar(&mut self, ctx: &Context, ui: &mut Ui) -> Option<EditorAction> {
+    /// Starting another capture and getting this picture out, on one bar.
+    fn capture_bar(&mut self, ui: &mut Ui) -> Option<EditorAction> {
         let mut action = None;
-        egui::Panel::top("toolbar")
+        egui::Panel::top("capture")
             .frame(
                 Frame::new()
                     .fill(theme::BAR)
-                    .inner_margin(Margin::symmetric(10, 6)),
+                    .inner_margin(Margin::symmetric(10, 5)),
             )
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if theme::icon_button(ui, Icon::Camera, false, true, "New screenshot (Ctrl+N)")
-                        .clicked()
-                    {
-                        action = Some(EditorAction::NewScreenshot);
+                    if self.request.toolbar(ui) {
+                        action = Some(EditorAction::NewScreenshot(self.request));
                     }
+                    theme::separator(ui);
                     if theme::icon_button(ui, Icon::Open, false, true, "Open a picture (Ctrl+O)")
                         .clicked()
                     {
                         action = action.take().or(self.pick_file_to_open());
                     }
-                    theme::separator(ui);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.save_buttons(ui);
+                        if !titlebar::OWN {
+                            ui.add_space(8.0);
+                            self.support.button(ui);
+                        }
+                    });
+                });
+            });
+        action
+    }
+
+    fn toolbar(&mut self, ctx: &Context, ui: &mut Ui) {
+        egui::Panel::top("toolbar")
+            .frame(
+                Frame::new()
+                    .fill(theme::BAR_LOW)
+                    .inner_margin(Margin::symmetric(10, 5)),
+            )
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
                     for (tool, icon, hint, _) in TOOLS {
                         if theme::icon_button(ui, icon, self.tool == tool, true, hint).clicked() {
                             self.set_tool(ctx, tool);
@@ -200,12 +240,8 @@ impl Editor {
                     {
                         self.redo();
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.save_buttons(ui);
-                    });
                 });
             });
-        action
     }
 
     fn save_buttons(&mut self, ui: &mut Ui) {
@@ -236,7 +272,8 @@ impl Editor {
             .show_separator_line(false)
             .exact_size(40.0)
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| match self.tool {
+                ui.horizontal_centered(|ui| {
+ match self.tool {
                     Tool::Crop => self.crop_controls(ui),
                     Tool::Eraser => hint(ui, "Touch a mark to remove it."),
                     Tool::Redact => hint(
@@ -248,6 +285,7 @@ impl Editor {
                         "Click a mark to change it. Double-click text to edit it. Delete removes it.",
                     ),
                     _ => self.style_controls(ui),
+                }
                 });
             });
     }
@@ -494,5 +532,6 @@ impl Editor {
 }
 
 fn hint(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::INK_DIM));
+    let text = RichText::new(text).color(theme::INK_DIM);
+    ui.add(egui::Label::new(text).selectable(false));
 }

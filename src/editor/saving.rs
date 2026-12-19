@@ -27,6 +27,17 @@ pub fn notes_path(picture: &Path) -> PathBuf {
     picture.with_file_name(format!("{stem}.notes.txt"))
 }
 
+/// JPEG has no transparency, so what lies outside a freeform capture turns white.
+fn on_white(picture: &image::RgbaImage) -> image::RgbImage {
+    image::RgbImage::from_fn(picture.width(), picture.height(), |x, y| {
+        let [r, g, b, alpha] = picture.get_pixel(x, y).0;
+        let blend = |channel: u8| {
+            ((channel as u32 * alpha as u32 + 255 * (255 - alpha as u32) + 127) / 255) as u8
+        };
+        image::Rgb([blend(r), blend(g), blend(b)])
+    })
+}
+
 impl Editor {
     pub(super) fn save(&mut self) {
         let path = self
@@ -83,9 +94,7 @@ impl Editor {
             extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
         });
         let result = if jpeg {
-            image::DynamicImage::ImageRgba8(picture)
-                .to_rgb8()
-                .save(path)
+            on_white(&picture).save(path)
         } else {
             picture.save(path)
         };

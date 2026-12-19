@@ -17,8 +17,10 @@ use tiny_skia::Pixmap;
 
 use crate::doc::{Annotation, DocState, Document, Shape};
 use crate::icons::Icon;
+use crate::method::Request;
 use crate::render;
 use crate::selection::Grab;
+use crate::support::Support;
 use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -84,7 +86,7 @@ const HIGHLIGHT_YELLOW: Color32 = Color32::from_rgb(0xf8, 0xe4, 0x5c);
 const HANDLE_REACH: f32 = 11.0;
 
 pub enum EditorAction {
-    NewScreenshot,
+    NewScreenshot(Request),
     Quit,
 }
 
@@ -159,6 +161,9 @@ pub struct Editor {
     saved_state: Option<DocState>,
     saved_notes: String,
     pending: Option<Pending>,
+    support: Support,
+    /// What the capture buttons start, and what Ctrl+N repeats.
+    pub request: Request,
     /// Stays alive so the copied picture can still be pasted elsewhere.
     clipboard: Option<arboard::Clipboard>,
 }
@@ -211,6 +216,8 @@ impl Editor {
             saved_state: None,
             saved_notes: String::new(),
             pending: None,
+            support: Support::default(),
+            request: Request::default(),
             clipboard: None,
         }
     }

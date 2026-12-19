@@ -25,14 +25,17 @@ pub enum Icon {
     Save,
     SaveAs,
     Notes,
-    Camera,
     Open,
     Close,
+    Minimize,
+    Maximize,
+    Restore,
     Selection,
     Screen,
+    Screens,
+    Freeform,
     Window,
     Pointer,
-    Timer,
 }
 
 /// Draws `icon` inside `rect`, on a 24-unit grid.
@@ -221,19 +224,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(8.0, 12.0), (16.0, 12.0)]);
             line(&[(8.0, 15.5), (13.0, 15.5)]);
         }
-        Icon::Camera => {
-            closed(&[
-                (3.0, 8.0),
-                (8.0, 8.0),
-                (10.0, 5.0),
-                (14.0, 5.0),
-                (16.0, 8.0),
-                (21.0, 8.0),
-                (21.0, 19.0),
-                (3.0, 19.0),
-            ]);
-            painter.circle_stroke(p(12.0, 13.0), 3.5 * unit, stroke);
-        }
         Icon::Open => {
             line(&[
                 (3.5, 19.0),
@@ -249,6 +239,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(6.5, 6.5), (17.5, 17.5)]);
             line(&[(17.5, 6.5), (6.5, 17.5)]);
         }
+        Icon::Minimize => line(&[(6.0, 12.0), (18.0, 12.0)]),
+        Icon::Maximize => frame(6.5, 6.5, 17.5, 17.5, 1.0),
+        Icon::Restore => {
+            frame(5.5, 8.5, 15.5, 18.5, 1.0);
+            line(&[
+                (8.5, 8.5),
+                (8.5, 5.5),
+                (18.5, 5.5),
+                (18.5, 15.5),
+                (15.5, 15.5),
+            ]);
+        }
         Icon::Selection => {
             line(&[(4.0, 8.5), (4.0, 4.0), (8.5, 4.0)]);
             line(&[(15.5, 4.0), (20.0, 4.0), (20.0, 8.5)]);
@@ -261,6 +263,26 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12.0, 16.5), (12.0, 20.0)]);
             line(&[(8.0, 20.0), (16.0, 20.0)]);
         }
+        Icon::Screens => {
+            frame(2.0, 4.0, 12.5, 12.5, 1.0);
+            frame(11.5, 9.5, 22.0, 18.0, 1.0);
+            line(&[(7.0, 12.5), (7.0, 16.5)]);
+            line(&[(4.5, 16.5), (9.0, 16.5)]);
+            line(&[(16.7, 18.0), (16.7, 21.0)]);
+            line(&[(14.0, 21.0), (19.5, 21.0)]);
+        }
+        Icon::Freeform => closed(&[
+            (4.0, 10.0),
+            (7.5, 4.5),
+            (13.0, 6.5),
+            (18.5, 4.0),
+            (21.0, 10.5),
+            (17.5, 14.0),
+            (18.5, 19.5),
+            (11.5, 18.0),
+            (6.0, 20.0),
+            (6.5, 14.5),
+        ]),
         Icon::Window => {
             frame(3.5, 5.0, 20.5, 19.0, 2.0);
             line(&[(3.5, 9.5), (20.5, 9.5)]);
@@ -272,11 +294,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 .map(|(x, y)| pos2(tip.x + x * unit * 0.85, tip.y + y * unit * 0.85))
                 .collect();
             painter.add(Shape::closed_line(points, stroke));
-        }
-        Icon::Timer => {
-            painter.circle_stroke(p(12.0, 13.5), 7.5 * unit, stroke);
-            line(&[(12.0, 13.5), (12.0, 9.0)]);
-            line(&[(9.5, 3.0), (14.5, 3.0)]);
         }
     }
 }
