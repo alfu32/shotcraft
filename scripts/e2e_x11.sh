@@ -39,6 +39,7 @@ timeout 80 "$BIN" >"$OUT/app.log" 2>&1 &
 sleep 3
 HOME_WINDOW=$(xdotool search --name '^Shotcraft' | tail -1)
 echo "start window $HOME_WINDOW: $(xdotool getwindowname "$HOME_WINDOW")"
+HOME_PROCESS=$(xdotool getwindowpid "$HOME_WINDOW")
 step 0-home
 eval "$(xdotool getwindowgeometry --shell "$HOME_WINDOW")"
 # The Rectangle button, fourth of five.
@@ -46,7 +47,9 @@ xdotool mousemove $((X + 442)) $((Y + 106))
 sleep .3
 xdotool click 1
 sleep .6
-xdotool search --name '^Shotcraft' | grep -qx "$HOME_WINDOW" && echo "WRONG: the start window is still there"
+# The next window can get the same number, so the process tells them apart.
+NOW=$(xdotool search --name '^Shotcraft' | tail -1)
+[ -n "$NOW" ] && [ "$(xdotool getwindowpid "$NOW")" = "$HOME_PROCESS" ] && echo "WRONG: the start window is still there"
 sleep 2.5
 WID=$(xdotool search --name '^Shotcraft' | tail -1)
 echo "capture window $WID: $(xdotool getwindowname "$WID")"
