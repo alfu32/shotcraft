@@ -147,6 +147,46 @@ fn editing_words_can_be_cancelled_or_changed_or_emptied() {
 }
 
 #[test]
+fn words_being_typed_stay_on_one_line() {
+    let mut e = Editor::new(
+        RgbaImage::from_pixel(1200, 700, Rgba([255, 255, 255, 255])),
+        Vec::new(),
+    );
+    let ctx = egui::Context::default();
+    let frame = |e: &mut Editor| {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            e.ui(&ui.ctx().clone(), ui);
+        });
+        output.textures_delta.clear();
+    };
+    frame(&mut e);
+    // The box opens empty, then the words arrive while it is already on screen.
+    e.begin_typing_new(pos2(40.0, 40.0), None);
+    frame(&mut e);
+    let words = "Best month of the year so far!";
+    e.typing.as_mut().unwrap().text = words.into();
+    for _ in 0..3 {
+        frame(&mut e);
+    }
+    let typed = ctx
+        .memory(|memory| memory.area_rect(egui::Id::unique("shotcraft-typing")))
+        .unwrap();
+    let needed = crate::render::measure_text(words, e.text_size, None).x * e.zoom;
+    assert!(
+        typed.width() >= needed,
+        "the box is {} wide, the words need {needed}",
+        typed.width()
+    );
+}
+
+#[test]
 fn a_note_grows_to_fit_its_words() {
     let mut e = editor();
     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(120.0, 40.0));

@@ -21,6 +21,18 @@ Each release has 28 main files, a checksum beside each one and a combined `SHA25
 
 As in Meshcraft, the workflows build these packages but do not submit them to either store.
 
+## Store screenshots
+
+`packaging/screenshots` holds four 1920×1080 pictures for store listings. The AppStream
+file lists them, and Linux software centres load them from GitHub; a test checks that every
+picture is listed and at least 1920×1080. The Microsoft Store and the Snap Store take
+screenshots on their own listing pages, not from the packages.
+
+To retake them after the interface changes, build Shotcraft and run
+`scripts/screenshots/take.sh [BINARY]`. It uses a private virtual display showing a made-up
+desktop, so nothing of the real screen appears. It needs Xvfb, xdotool, scrot, ImageMagick
+and Python with Pillow. The clicks use fixed positions, so look at the pictures afterwards.
+
 ## First-time setup
 
 Windows packages are signed, so Release needs two repository secrets and fails without

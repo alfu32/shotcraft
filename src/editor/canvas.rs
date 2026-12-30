@@ -549,6 +549,9 @@ impl Editor {
             .fixed_pos(start)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
+                // An area only offers the width it had last frame, which would keep
+                // wrapping the words at the width of the empty box.
+                ui.set_min_width(width);
                 let edit = egui::TextEdit::multiline(&mut typing.text)
                     .font(font)
                     .text_color(ink)

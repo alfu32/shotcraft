@@ -13,6 +13,24 @@
   <provides>
     <binary>shotcraft</binary>
   </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Choose what to capture, with an optional delay</caption>
+      <image type="source" width="1920" height="1080">https://raw.githubusercontent.com/alfu32/shotcraft/master/packaging/screenshots/01-start.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Drag across the part of the screen you want</caption>
+      <image type="source" width="1920" height="1080">https://raw.githubusercontent.com/alfu32/shotcraft/master/packaging/screenshots/02-rectangle.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Draw, highlight, add text and sticky notes, and hide private details</caption>
+      <image type="source" width="1920" height="1080">https://raw.githubusercontent.com/alfu32/shotcraft/master/packaging/screenshots/03-editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Outline any shape with a freeform capture</caption>
+      <image type="source" width="1920" height="1080">https://raw.githubusercontent.com/alfu32/shotcraft/master/packaging/screenshots/04-freeform.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/alfu32/shotcraft</url>
   <url type="bugtracker">https://github.com/alfu32/shotcraft/issues</url>
   <content_rating type="oars-1.1"/>
